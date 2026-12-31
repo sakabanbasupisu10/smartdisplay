@@ -1,0 +1,1338 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Minimal Countdown Timer</title>
+    <!-- Load Antonio (700) for condensed numerals and Noto Sans JP for date & settings UI -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Antonio:wght@700&family=Noto+Sans+JP:wght@500;700&display=swap" rel="stylesheet">
+    <style>
+        /* Ensure predictable sizing across all containers and controls */
+        *, *::before, *::after {
+            box-sizing: border-box;
+        }
+
+        /* Theme custom properties and scale baseline (1 = 100%) */
+        :root {
+            --bg-color: #a8b89f;
+            --fg-color: #000000;
+            --clock-scale: 1;
+            /* Balanced large numerals with clear colon spacing */
+            --main-font-size: clamp(120px, 27vw, 340px);
+            --digit-slot-width: calc(var(--main-font-size) * 0.88);
+            --colon-slot-width: calc(var(--main-font-size) * 0.24);
+            --colon-gap-x: calc(var(--main-font-size) * 0.08);
+            --sub-font-size: clamp(50px, 11vw, 130px);
+            --date-font-size: clamp(18px, 3.2vw, 38px);
+        }
+
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: var(--bg-color);
+            color: var(--fg-color);
+            font-family: 'Noto Sans JP', sans-serif;
+            transition: background-color 0.25s ease, color 0.25s ease;
+            -webkit-font-smoothing: antialiased;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+
+        /* Single top-left close/reset button ('×') */
+        #topCloseResetBtn {
+            position: fixed;
+            top: clamp(14px, 2.8vh, 28px);
+            left: clamp(14px, 2.8vw, 32px);
+            z-index: 40;
+            width: clamp(44px, 6.2vh, 64px);
+            height: clamp(44px, 6.2vh, 64px);
+            border-radius: 50%;
+            border: 1px solid rgba(255, 255, 255, 0.28);
+            background: rgba(118, 132, 110, 0.45);
+            color: rgba(255, 255, 255, 0.92);
+            box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.35), 0 4px 12px rgba(0, 0, 0, 0.08);
+            backdrop-filter: blur(6px);
+            -webkit-backdrop-filter: blur(6px);
+            font-size: clamp(22px, 3.2vh, 32px);
+            font-weight: 500;
+            line-height: 1;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            transition: transform 0.15s ease, background-color 0.2s ease;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        #topCloseResetBtn:hover {
+            background: rgba(108, 122, 100, 0.62);
+        }
+
+        #topCloseResetBtn:active {
+            transform: scale(0.94);
+        }
+
+        /* Full-screen centered stage for the clock assembly */
+        .stage {
+            position: fixed;
+            inset: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 2vw;
+            cursor: pointer;
+        }
+
+        /* Horizontal flex layout: [HH][colon][MM] [sub-column] */
+        .clock-wrapper {
+            position: relative;
+            display: flex;
+            flex-direction: row;
+            align-items: stretch;
+            justify-content: center;
+            gap: clamp(12px, 2.2vw, 32px);
+            overflow: visible;
+            transform: scale(var(--clock-scale));
+            transform-origin: center center;
+            transition: transform 0.08s ease-out;
+        }
+
+        /* Main row: [Left 2-digit slot] [Colon slot] [Right 2-digit slot] */
+        .main-digits {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            justify-content: center;
+            gap: var(--colon-gap-x);
+            font-family: 'Antonio', sans-serif;
+            font-weight: 700;
+            font-size: var(--main-font-size);
+            line-height: 0.98;
+            letter-spacing: -0.02em;
+            font-variant-numeric: tabular-nums;
+            font-feature-settings: "tnum" 1, "lnum" 1;
+            overflow: visible;
+            padding-bottom: 0.04em;
+        }
+
+        /* Fixed-width slot with overflow: visible so digits like '3', '5', '7', '0' never clip */
+        .digit-slot {
+            position: relative;
+            z-index: 1;
+            min-width: var(--digit-slot-width);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            overflow: visible;
+            white-space: nowrap;
+            line-height: 0.98;
+            padding-bottom: 0.04em;
+        }
+
+        /* Dedicated colon column positioned cleanly between left and right slots */
+        .colon {
+            position: relative;
+            z-index: 2;
+            width: var(--colon-slot-width);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: calc(var(--main-font-size) * 0.18);
+            transform: translateY(-0.04em);
+            flex-shrink: 0;
+            overflow: visible;
+        }
+
+        .colon-dot {
+            width: calc(var(--colon-slot-width) * 0.56);
+            height: calc(var(--colon-slot-width) * 0.56);
+            border-radius: 50%;
+            background-color: var(--fg-color);
+            transition: background-color 0.25s ease;
+            flex-shrink: 0;
+        }
+
+        /* Right-side sub-column holding Date at top and small Seconds at bottom */
+        .sub-column {
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            align-items: flex-start;
+            overflow: visible;
+            padding-top: calc(var(--main-font-size) * 0.03);
+            padding-bottom: calc(var(--main-font-size) * 0.06);
+        }
+
+        /* Auto-updating today's date badge ('D日(曜)') */
+        .date-badge {
+            font-family: 'Noto Sans JP', sans-serif;
+            font-weight: 500;
+            font-size: var(--date-font-size);
+            line-height: 1.1;
+            letter-spacing: -0.02em;
+            color: var(--fg-color);
+            white-space: nowrap;
+            font-variant-numeric: tabular-nums;
+            overflow: visible;
+            pointer-events: none;
+        }
+
+        /* Small seconds container with overflow: visible so bottoms never clip */
+        .seconds-slot {
+            display: flex;
+            align-items: flex-end;
+            justify-content: flex-start;
+            overflow: visible;
+            white-space: nowrap;
+            padding-bottom: 0.04em;
+        }
+
+        .seconds-display {
+            font-family: 'Antonio', sans-serif;
+            font-weight: 700;
+            font-size: var(--sub-font-size);
+            line-height: 0.96;
+            font-variant-numeric: tabular-nums;
+            font-feature-settings: "tnum" 1, "lnum" 1;
+            white-space: nowrap;
+            letter-spacing: -0.01em;
+            overflow: visible;
+        }
+
+        /* Hide seconds without collapsing space so date badge stays locked in place */
+        .seconds-slot.hidden-sec {
+            visibility: hidden;
+            pointer-events: none;
+        }
+
+        /* Soft blink when countdown or timer reaches zero */
+        @keyframes softBlink {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.25; }
+        }
+
+        .finished-blink {
+            animation: softBlink 1s ease-in-out infinite;
+        }
+
+        /* Bottom-right quick action buttons (fullscreen + settings gear) */
+        .controls-bar {
+            position: fixed;
+            right: 16px;
+            bottom: 16px;
+            z-index: 50;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .icon-btn {
+            width: 44px;
+            height: 44px;
+            border-radius: 50%;
+            border: 1px solid rgba(0, 0, 0, 0.08);
+            background: rgba(0, 0, 0, 0.07);
+            color: var(--fg-color);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            opacity: 0.34;
+            transition: opacity 0.25s ease, background-color 0.2s ease, transform 0.15s ease;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        .icon-btn:hover,
+        .icon-btn:focus-visible,
+        body.show-controls .icon-btn {
+            opacity: 0.92;
+            background: rgba(0, 0, 0, 0.14);
+        }
+
+        .icon-btn:active {
+            transform: scale(0.94);
+        }
+
+        /* Responsive settings modal */
+        .modal-overlay {
+            position: fixed;
+            inset: 0;
+            z-index: 9999;
+            background: rgba(0, 0, 0, 0.45);
+            backdrop-filter: blur(8px);
+            -webkit-backdrop-filter: blur(8px);
+            display: none;
+        }
+
+        .modal-overlay.open {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 16px;
+        }
+
+        .modal-card {
+            display: flex;
+            flex-direction: column;
+            width: 100%;
+            max-width: 420px;
+            max-height: 85dvh;
+            background: #ffffff;
+            color: #111111;
+            border-radius: 16px;
+            box-shadow: 0 20px 50px rgba(0, 0, 0, 0.25);
+            overflow: hidden;
+            margin: 0;
+            user-select: text;
+            -webkit-user-select: text;
+        }
+
+        .modal-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 14px 18px;
+            border-bottom: 1px solid #e5e7eb;
+            flex-shrink: 0;
+        }
+
+        .modal-title {
+            font-size: 16px;
+            font-weight: 700;
+            white-space: nowrap;
+            margin: 0;
+            color: #111111;
+        }
+
+        .modal-close-btn {
+            width: 32px;
+            height: 32px;
+            border: none;
+            background: #f3f4f6;
+            color: #111111;
+            border-radius: 50%;
+            font-size: 18px;
+            line-height: 1;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex-shrink: 0;
+            white-space: nowrap;
+            transition: background-color 0.2s ease;
+        }
+
+        .modal-close-btn:hover {
+            background: #e5e7eb;
+        }
+
+        .modal-body {
+            display: flex;
+            flex-direction: column;
+            gap: 16px;
+            padding: 18px;
+            overflow-y: auto;
+            -webkit-overflow-scrolling: touch;
+            width: 100%;
+        }
+
+        .modal-body::-webkit-scrollbar {
+            width: 6px;
+        }
+
+        .modal-body::-webkit-scrollbar-thumb {
+            background: rgba(0, 0, 0, 0.18);
+            border-radius: 3px;
+        }
+
+        .field-group {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            width: 100%;
+        }
+
+        .field-label {
+            font-size: 12px;
+            font-weight: 700;
+            color: #4b5563;
+            letter-spacing: 0.02em;
+        }
+
+        .mode-toggle {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 6px;
+            background: #f3f4f6;
+            padding: 4px;
+            border-radius: 10px;
+            width: 100%;
+        }
+
+        .mode-tab {
+            padding: 8px 10px;
+            border: none;
+            border-radius: 8px;
+            background: transparent;
+            color: #4b5563;
+            font-size: 13px;
+            font-weight: 700;
+            font-family: inherit;
+            cursor: pointer;
+            white-space: nowrap;
+            text-align: center;
+            transition: background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+        }
+
+        .mode-tab.active {
+            background: #111111;
+            color: #ffffff;
+            box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12);
+        }
+
+        .modal-body input[type="datetime-local"],
+        .modal-body input[type="number"] {
+            width: 100%;
+            padding: 10px 12px;
+            border: 1px solid #d1d5db;
+            border-radius: 8px;
+            font-size: 14px;
+            font-family: inherit;
+            background: #ffffff;
+            color: #111111;
+            outline: none;
+            transition: border-color 0.15s ease;
+        }
+
+        .modal-body input[type="datetime-local"]:focus,
+        .modal-body input[type="number"]:focus {
+            border-color: #111111;
+        }
+
+        .btn-grid-2 {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 8px;
+            width: 100%;
+        }
+
+        .timer-inputs-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr 1fr;
+            gap: 8px;
+            width: 100%;
+        }
+
+        .timer-input-col {
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+            text-align: center;
+        }
+
+        .timer-input-col span {
+            font-size: 11px;
+            color: #4b5563;
+            font-weight: 700;
+        }
+
+        .timer-input-col input {
+            text-align: center;
+            font-weight: 700;
+        }
+
+        .sub-btn {
+            padding: 9px 12px;
+            border-radius: 8px;
+            border: 1px solid #d1d5db;
+            background: #f9fafb;
+            color: #111111;
+            font-size: 13px;
+            font-weight: 600;
+            font-family: inherit;
+            cursor: pointer;
+            white-space: nowrap;
+            text-align: center;
+            transition: background-color 0.15s ease;
+        }
+
+        .btn-grid-2 .sub-btn {
+            width: 100%;
+        }
+
+        .sub-btn:hover {
+            background: #f3f4f6;
+        }
+
+        .sub-btn.primary {
+            background: #111111;
+            color: #ffffff;
+            border-color: #111111;
+        }
+
+        .sub-btn.primary:hover {
+            background: #2b2b2b;
+        }
+
+        .toggle-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            width: 100%;
+            padding: 2px 0;
+        }
+
+        .switch {
+            position: relative;
+            display: inline-block;
+            width: 44px;
+            height: 24px;
+            flex-shrink: 0;
+        }
+
+        .switch input {
+            opacity: 0;
+            width: 0;
+            height: 0;
+        }
+
+        .slider-round {
+            position: absolute;
+            cursor: pointer;
+            inset: 0;
+            background-color: #d1d5db;
+            transition: 0.2s;
+            border-radius: 24px;
+        }
+
+        .slider-round::before {
+            position: absolute;
+            content: "";
+            height: 18px;
+            width: 18px;
+            left: 3px;
+            bottom: 3px;
+            background-color: #ffffff;
+            transition: 0.2s;
+            border-radius: 50%;
+        }
+
+        .switch input:checked + .slider-round {
+            background-color: #111111;
+        }
+
+        .switch input:checked + .slider-round::before {
+            transform: translateX(20px);
+        }
+
+        .slider-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            width: 100%;
+        }
+
+        .scale-readout {
+            font-size: 13px;
+            font-weight: 700;
+            color: #111111;
+            font-variant-numeric: tabular-nums;
+            white-space: nowrap;
+        }
+
+        .range-slider {
+            width: 100%;
+            height: 6px;
+            border-radius: 6px;
+            background: #e5e7eb;
+            outline: none;
+            -webkit-appearance: none;
+            appearance: none;
+            cursor: pointer;
+            margin: 4px 0;
+        }
+
+        .range-slider::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 20px;
+            height: 20px;
+            border-radius: 50%;
+            background: #111111;
+            cursor: pointer;
+        }
+
+        .range-slider::-moz-range-thumb {
+            width: 20px;
+            height: 20px;
+            border-radius: 50%;
+            background: #111111;
+            border: none;
+            cursor: pointer;
+        }
+
+        .color-pickers-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 10px;
+            width: 100%;
+        }
+
+        .color-picker-item {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 8px 10px;
+            border: 1px solid #d1d5db;
+            border-radius: 8px;
+            background: #ffffff;
+            font-size: 13px;
+            font-weight: 600;
+            color: #111111;
+            white-space: nowrap;
+            width: 100%;
+        }
+
+        .color-picker-item input[type="color"] {
+            width: 28px;
+            height: 22px;
+            border: none;
+            background: none;
+            padding: 0;
+            cursor: pointer;
+            flex-shrink: 0;
+        }
+
+        .color-presets-grid {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 6px;
+            width: 100%;
+        }
+
+        .color-preset-btn {
+            font-size: 12px;
+            font-weight: 700;
+            font-family: inherit;
+            padding: 8px 4px;
+            white-space: nowrap;
+            text-align: center;
+            border-radius: 8px;
+            border: 1px solid rgba(0, 0, 0, 0.15);
+            cursor: pointer;
+            transition: transform 0.1s ease;
+        }
+
+        .color-preset-btn:active {
+            transform: scale(0.96);
+        }
+
+        .actions-group {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            width: 100%;
+        }
+
+        .action-btn {
+            width: 100%;
+            padding: 11px 12px;
+            border-radius: 8px;
+            font-size: 14px;
+            font-weight: 600;
+            font-family: inherit;
+            cursor: pointer;
+            text-align: center;
+            white-space: nowrap;
+            border: 1px solid #d1d5db;
+            background: #f9fafb;
+            color: #111111;
+            transition: background-color 0.15s ease;
+        }
+
+        .action-btn:hover {
+            background: #f3f4f6;
+        }
+
+        .action-btn.danger {
+            border-color: #fecaca;
+            background: #fef2f2;
+            color: #991b1b;
+        }
+
+        .action-btn.danger:hover {
+            background: #fee2e2;
+        }
+
+        .shortcuts-box {
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+            padding: 10px 12px;
+            border-radius: 8px;
+            background: #f3f4f6;
+            font-size: 12px;
+            color: #4b5563;
+            line-height: 1.4;
+            width: 100%;
+        }
+
+        .hidden-section {
+            display: none !important;
+        }
+    </style>
+</head>
+<body>
+    <!-- Single top-left close/reset button -->
+    <button id="topCloseResetBtn" type="button" aria-label="リセット" title="リセット">×</button>
+
+    <!-- Centered main clock stage -->
+    <main id="displayStage" class="stage" aria-label="カウントダウン表示">
+        <div id="clockWrapper" class="clock-wrapper">
+            <div id="mainDigits" class="main-digits">
+                <div class="digit-slot">
+                    <span id="leftDigitsVal">23</span>
+                </div>
+                <span class="colon" aria-hidden="true">
+                    <span class="colon-dot"></span>
+                    <span class="colon-dot"></span>
+                </span>
+                <div class="digit-slot">
+                    <span id="rightDigitsVal">04</span>
+                </div>
+            </div>
+            <!-- Right-side sub-column: Date at top, small Seconds at bottom -->
+            <div class="sub-column">
+                <div id="topRightDate" class="date-badge" aria-live="polite">31日(木)</div>
+                <div id="secondsSlot" class="seconds-slot">
+                    <span id="secondsVal" class="seconds-display">57</span>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <!-- Bottom-right quick action buttons -->
+    <div class="controls-bar">
+        <button id="fullscreenQuickBtn" class="icon-btn" type="button" aria-label="フルスクリーン切替" title="フルスクリーン切替">
+            <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/>
+            </svg>
+        </button>
+        <button id="openSettingsBtn" class="icon-btn" type="button" aria-label="設定を開く" title="設定を開く">
+            <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="3"/>
+                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+            </svg>
+        </button>
+    </div>
+
+    <!-- Settings modal -->
+    <div id="settingsModal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle">
+        <div class="modal-card">
+            <header class="modal-header">
+                <h2 id="settingsModalTitle" class="modal-title">カウントダウン設定</h2>
+                <button id="closeSettingsBtn" class="modal-close-btn" type="button" aria-label="閉じる">×</button>
+            </header>
+
+            <div class="modal-body">
+                <!-- Mode toggle -->
+                <div class="field-group">
+                    <span class="field-label">モード</span>
+                    <div class="mode-toggle">
+                        <button id="modeTargetBtn" class="mode-tab active" type="button">目標日時</button>
+                        <button id="modeTimerBtn" class="mode-tab" type="button">タイマー</button>
+                    </div>
+                </div>
+
+                <!-- Target date/time settings -->
+                <div id="targetSettings" class="field-group">
+                    <label for="targetDateTime" class="field-label">目標の日時</label>
+                    <input type="datetime-local" id="targetDateTime" step="1">
+                    <div class="btn-grid-2">
+                        <button id="presetNewYearBtn" class="sub-btn" type="button">次の元旦 (00:00)</button>
+                        <button id="presetPlus1HourBtn" class="sub-btn" type="button">1時間後</button>
+                    </div>
+                </div>
+
+                <!-- Timer settings -->
+                <div id="timerSettings" class="field-group hidden-section">
+                    <span class="field-label">タイマー時間</span>
+                    <div class="timer-inputs-grid">
+                        <label class="timer-input-col">
+                            <span>時</span>
+                            <input type="number" id="timerHours" min="0" max="99" value="23">
+                        </label>
+                        <label class="timer-input-col">
+                            <span>分</span>
+                            <input type="number" id="timerMinutes" min="0" max="59" value="4">
+                        </label>
+                        <label class="timer-input-col">
+                            <span>秒</span>
+                            <input type="number" id="timerSeconds" min="0" max="59" value="57">
+                        </label>
+                    </div>
+                    <div class="btn-grid-2">
+                        <button id="timerStartPauseBtn" class="sub-btn primary" type="button">スタート</button>
+                        <button id="timerResetBtn" class="sub-btn" type="button">リセット</button>
+                    </div>
+                </div>
+
+                <!-- Seconds toggle (applies when hours > 0) -->
+                <div class="field-group">
+                    <div class="toggle-row">
+                        <span class="field-label" style="font-size: 13px; color: #111111;">秒数を表示する（時間表示時）</span>
+                        <label class="switch">
+                            <input type="checkbox" id="showSecondsToggle" checked>
+                            <span class="slider-round"></span>
+                        </label>
+                    </div>
+                </div>
+
+                <!-- Scale slider (50% - 120%, calibrated at 100%) -->
+                <div class="field-group">
+                    <div class="slider-header">
+                        <label for="scaleSlider" class="field-label">表示サイズ</label>
+                        <span id="scaleValueText" class="scale-readout">100%</span>
+                    </div>
+                    <input type="range" id="scaleSlider" class="range-slider" min="50" max="120" step="1" value="100">
+                    <button id="resetScaleBtn" class="sub-btn" type="button">100%に戻す</button>
+                </div>
+
+                <!-- Color pickers and 4 presets -->
+                <div class="field-group">
+                    <span class="field-label">カラー設定</span>
+                    <div class="color-pickers-grid">
+                        <label class="color-picker-item">
+                            <span>背景色</span>
+                            <input type="color" id="bgColorInput" value="#a8b89f">
+                        </label>
+                        <label class="color-picker-item">
+                            <span>文字色</span>
+                            <input type="color" id="fgColorInput" value="#000000">
+                        </label>
+                    </div>
+                    <div class="color-presets-grid">
+                        <button type="button" class="color-preset-btn" data-bg="#a8b89f" data-fg="#000000" style="background:#a8b89f; color:#000000;">セージ</button>
+                        <button type="button" class="color-preset-btn" data-bg="#1a1a1a" data-fg="#e8ece5" style="background:#1a1a1a; color:#e8ece5;">ダーク</button>
+                        <button type="button" class="color-preset-btn" data-bg="#e6dfd3" data-fg="#2c241b" style="background:#e6dfd3; color:#2c241b;">サンド</button>
+                        <button type="button" class="color-preset-btn" data-bg="#f5f5f3" data-fg="#111111" style="background:#f5f5f3; color:#111111;">ホワイト</button>
+                    </div>
+                </div>
+
+                <!-- Fullscreen & reset all -->
+                <div class="actions-group">
+                    <button id="modalFullscreenBtn" class="action-btn" type="button">フルスクリーン切替</button>
+                    <button id="resetAllSettingsBtn" class="action-btn danger" type="button">すべての設定を初期状態に戻す</button>
+                </div>
+
+                <!-- Keyboard shortcuts -->
+                <div class="shortcuts-box">
+                    <div><strong>Space</strong>：タイマー開始 / 一時停止</div>
+                    <div><strong>R</strong>：タイマーリセット</div>
+                    <div><strong>F</strong>：フルスクリーン切替</div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            const STORAGE_KEY = 'minimal_countdown_v8';
+            const WEEKDAYS_JA = ['日', '月', '火', '水', '木', '金', '土'];
+
+            /**
+             * Format a Date object into 'D日(曜)' using local calendar day and weekday.
+             */
+            function formatTodayDate(date = new Date()) {
+                return `${date.getDate()}日(${WEEKDAYS_JA[date.getDay()]})`;
+            }
+
+            /**
+             * Compute timestamp for next January 1st at 00:00:00 local time.
+             */
+            function getNextNewYearTimestamp(now = new Date()) {
+                return new Date(now.getFullYear() + 1, 0, 1, 0, 0, 0, 0).getTime();
+            }
+
+            const nowInitial = new Date();
+
+            const DEFAULTS = {
+                mode: 'target',
+                targetTimestamp: getNextNewYearTimestamp(nowInitial),
+                timerDurationSec: 23 * 3600 + 4 * 60 + 57,
+                showSeconds: true,
+                clockScale: 100,
+                bgColor: '#a8b89f',
+                fgColor: '#000000'
+            };
+
+            const state = {
+                mode: DEFAULTS.mode,
+                targetTimestamp: DEFAULTS.targetTimestamp,
+                timerDurationSec: DEFAULTS.timerDurationSec,
+                timerRemainingSec: DEFAULTS.timerDurationSec,
+                timerRunning: false,
+                timerEndTime: null,
+                showSeconds: DEFAULTS.showSeconds,
+                clockScale: DEFAULTS.clockScale,
+                bgColor: DEFAULTS.bgColor,
+                fgColor: DEFAULTS.fgColor,
+                lastDateText: ''
+            };
+
+            const $ = (id) => document.getElementById(id);
+
+            const topCloseResetBtn = $('topCloseResetBtn');
+            const topRightDate = $('topRightDate');
+            const displayStage = $('displayStage');
+            const mainDigits = $('mainDigits');
+            const leftDigitsVal = $('leftDigitsVal');
+            const rightDigitsVal = $('rightDigitsVal');
+            const secondsSlot = $('secondsSlot');
+            const secondsVal = $('secondsVal');
+
+            const settingsModal = $('settingsModal');
+            const openSettingsBtn = $('openSettingsBtn');
+            const closeSettingsBtn = $('closeSettingsBtn');
+            const fullscreenQuickBtn = $('fullscreenQuickBtn');
+            const modalFullscreenBtn = $('modalFullscreenBtn');
+            const resetAllSettingsBtn = $('resetAllSettingsBtn');
+
+            const modeTargetBtn = $('modeTargetBtn');
+            const modeTimerBtn = $('modeTimerBtn');
+            const targetSettings = $('targetSettings');
+            const timerSettings = $('timerSettings');
+
+            const targetDateTimeInput = $('targetDateTime');
+            const presetNewYearBtn = $('presetNewYearBtn');
+            const presetPlus1HourBtn = $('presetPlus1HourBtn');
+
+            const timerHoursInput = $('timerHours');
+            const timerMinutesInput = $('timerMinutes');
+            const timerSecondsInput = $('timerSeconds');
+            const timerStartPauseBtn = $('timerStartPauseBtn');
+            const timerResetBtn = $('timerResetBtn');
+
+            const showSecondsToggle = $('showSecondsToggle');
+            const scaleSlider = $('scaleSlider');
+            const scaleValueText = $('scaleValueText');
+            const resetScaleBtn = $('resetScaleBtn');
+            const bgColorInput = $('bgColorInput');
+            const fgColorInput = $('fgColorInput');
+            const colorPresetBtns = document.querySelectorAll('.color-preset-btn');
+
+            const pad2 = (n) => String(Math.max(0, Math.floor(n))).padStart(2, '0');
+
+            function toLocalInputValue(date) {
+                return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}T${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}`;
+            }
+
+            /**
+             * Keep the date badge synchronized with the current calendar day.
+             */
+            function syncTodayDate(now = new Date()) {
+                const todayStr = formatTodayDate(now);
+                if (todayStr !== state.lastDateText) {
+                    state.lastDateText = todayStr;
+                    topRightDate.textContent = todayStr;
+                }
+            }
+
+            function saveSettings() {
+                try {
+                    localStorage.setItem(STORAGE_KEY, JSON.stringify({
+                        mode: state.mode,
+                        targetTimestamp: state.targetTimestamp,
+                        timerDurationSec: state.timerDurationSec,
+                        showSeconds: state.showSeconds,
+                        clockScale: state.clockScale,
+                        bgColor: state.bgColor,
+                        fgColor: state.fgColor
+                    }));
+                } catch (e) {
+                    // Ignore storage write errors in restricted environments
+                }
+            }
+
+            function loadSettings() {
+                try {
+                    const raw = localStorage.getItem(STORAGE_KEY);
+                    if (!raw) return;
+                    const parsed = JSON.parse(raw);
+                    if (!parsed || typeof parsed !== 'object') return;
+
+                    if (parsed.mode === 'target' || parsed.mode === 'timer') {
+                        state.mode = parsed.mode;
+                    }
+                    if (typeof parsed.targetTimestamp === 'number' && Number.isFinite(parsed.targetTimestamp)) {
+                        state.targetTimestamp = parsed.targetTimestamp;
+                    }
+                    if (typeof parsed.timerDurationSec === 'number' && Number.isFinite(parsed.timerDurationSec) && parsed.timerDurationSec >= 0) {
+                        state.timerDurationSec = parsed.timerDurationSec;
+                        state.timerRemainingSec = parsed.timerDurationSec;
+                    }
+                    if (typeof parsed.showSeconds === 'boolean') {
+                        state.showSeconds = parsed.showSeconds;
+                    }
+                    if (typeof parsed.clockScale === 'number' && Number.isFinite(parsed.clockScale)) {
+                        state.clockScale = Math.max(50, Math.min(120, Math.round(parsed.clockScale)));
+                    }
+                    if (typeof parsed.bgColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(parsed.bgColor)) {
+                        state.bgColor = parsed.bgColor;
+                    }
+                    if (typeof parsed.fgColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(parsed.fgColor)) {
+                        state.fgColor = parsed.fgColor;
+                    }
+                } catch (e) {
+                    // Ignore malformed stored settings
+                }
+            }
+
+            function applyColors(bg, fg, persist = true) {
+                state.bgColor = bg;
+                state.fgColor = fg;
+                bgColorInput.value = bg;
+                fgColorInput.value = fg;
+                document.documentElement.style.setProperty('--bg-color', bg);
+                document.documentElement.style.setProperty('--fg-color', fg);
+                if (persist) saveSettings();
+            }
+
+            function applyScale(percent, persist = true) {
+                const n = Number(percent);
+                const clamped = Number.isFinite(n) ? Math.max(50, Math.min(120, Math.round(n))) : DEFAULTS.clockScale;
+                state.clockScale = clamped;
+                scaleSlider.value = String(clamped);
+                scaleValueText.textContent = `${clamped}%`;
+                document.documentElement.style.setProperty('--clock-scale', String(clamped / 100));
+                if (persist) saveSettings();
+            }
+
+            function applyShowSeconds(show, persist = true) {
+                state.showSeconds = Boolean(show);
+                showSecondsToggle.checked = state.showSeconds;
+                if (persist) saveSettings();
+                renderTime();
+            }
+
+            function setMode(mode, persist = true) {
+                state.mode = mode === 'timer' ? 'timer' : 'target';
+                const isTarget = state.mode === 'target';
+                modeTargetBtn.classList.toggle('active', isTarget);
+                modeTimerBtn.classList.toggle('active', !isTarget);
+                targetSettings.classList.toggle('hidden-section', !isTarget);
+                timerSettings.classList.toggle('hidden-section', isTarget);
+                if (persist) saveSettings();
+                renderTime();
+            }
+
+            function updateTimerButtonText() {
+                timerStartPauseBtn.textContent = state.timerRunning ? '一時停止' : 'スタート';
+            }
+
+            function toggleTimer() {
+                if (state.mode !== 'timer') return;
+                if (state.timerRunning) {
+                    state.timerRemainingSec = Math.max(0, (state.timerEndTime - Date.now()) / 1000);
+                    state.timerRunning = false;
+                    state.timerEndTime = null;
+                } else {
+                    if (state.timerRemainingSec <= 0) {
+                        state.timerRemainingSec = state.timerDurationSec;
+                    }
+                    state.timerRunning = true;
+                    state.timerEndTime = Date.now() + state.timerRemainingSec * 1000;
+                }
+                updateTimerButtonText();
+                renderTime();
+            }
+
+            function resetTimer() {
+                state.timerRunning = false;
+                state.timerEndTime = null;
+                state.timerRemainingSec = state.timerDurationSec;
+                updateTimerButtonText();
+                renderTime();
+            }
+
+            function applyTimerInputs() {
+                const h = Math.max(0, Math.min(99, parseInt(timerHoursInput.value, 10) || 0));
+                const m = Math.max(0, Math.min(59, parseInt(timerMinutesInput.value, 10) || 0));
+                const s = Math.max(0, Math.min(59, parseInt(timerSecondsInput.value, 10) || 0));
+                timerHoursInput.value = String(h);
+                timerMinutesInput.value = String(m);
+                timerSecondsInput.value = String(s);
+                state.timerDurationSec = h * 3600 + m * 60 + s;
+                saveSettings();
+                resetTimer();
+            }
+
+            function syncTimerInputsFromState() {
+                const total = Math.max(0, Math.floor(state.timerDurationSec));
+                timerHoursInput.value = String(Math.floor(total / 3600));
+                timerMinutesInput.value = String(Math.floor((total % 3600) / 60));
+                timerSecondsInput.value = String(total % 60);
+            }
+
+            /**
+             * Render time inside fixed-width slots:
+             * - hours > 0: HH in left slot, MM in right slot, smaller SS visible in sub-column.
+             * - hours === 0: MM shifts to left slot, SS shifts to right slot, smaller SS hidden
+             *   with visibility: hidden so the date badge in the sub-column never shifts.
+             */
+            function renderTime() {
+                const now = new Date();
+                syncTodayDate(now);
+
+                let remainingMs = 0;
+
+                if (state.mode === 'target') {
+                    remainingMs = state.targetTimestamp - now.getTime();
+                } else {
+                    if (state.timerRunning && state.timerEndTime !== null) {
+                        remainingMs = state.timerEndTime - now.getTime();
+                        if (remainingMs <= 0) {
+                            remainingMs = 0;
+                            state.timerRemainingSec = 0;
+                            state.timerRunning = false;
+                            state.timerEndTime = null;
+                            updateTimerButtonText();
+                        } else {
+                            state.timerRemainingSec = remainingMs / 1000;
+                        }
+                    } else {
+                        remainingMs = state.timerRemainingSec * 1000;
+                    }
+                }
+
+                const isFinished = remainingMs <= 0;
+                const totalSec = Math.max(0, Math.ceil(remainingMs / 1000));
+                const hours = Math.floor(totalSec / 3600);
+                const minutes = Math.floor((totalSec % 3600) / 60);
+                const seconds = totalSec % 60;
+
+                if (hours > 0) {
+                    leftDigitsVal.textContent = pad2(hours);
+                    rightDigitsVal.textContent = pad2(minutes);
+                    secondsVal.textContent = pad2(seconds);
+                    secondsSlot.classList.toggle('hidden-sec', !state.showSeconds);
+                } else {
+                    leftDigitsVal.textContent = pad2(minutes);
+                    rightDigitsVal.textContent = pad2(seconds);
+                    secondsSlot.classList.add('hidden-sec');
+                }
+
+                mainDigits.classList.toggle('finished-blink', isFinished);
+                secondsVal.classList.toggle('finished-blink', isFinished);
+            }
+
+            function toggleFullscreen() {
+                try {
+                    if (!document.fullscreenElement) {
+                        document.documentElement.requestFullscreen().catch(() => {});
+                    } else {
+                        document.exitFullscreen().catch(() => {});
+                    }
+                } catch (e) {
+                    // Ignore fullscreen restrictions
+                }
+            }
+
+            function openSettings() {
+                settingsModal.classList.add('open');
+            }
+
+            function closeSettings() {
+                settingsModal.classList.remove('open');
+            }
+
+            function handleTopLeftAction() {
+                if (settingsModal.classList.contains('open')) {
+                    closeSettings();
+                    return;
+                }
+                if (state.mode === 'timer') {
+                    resetTimer();
+                } else {
+                    const ts = getNextNewYearTimestamp(new Date());
+                    state.targetTimestamp = ts;
+                    targetDateTimeInput.value = toLocalInputValue(new Date(ts));
+                    saveSettings();
+                    renderTime();
+                }
+            }
+
+            function resetAllSettings() {
+                try {
+                    localStorage.removeItem(STORAGE_KEY);
+                } catch (e) {
+                    // Ignore storage error
+                }
+
+                const currentNow = new Date();
+                state.mode = DEFAULTS.mode;
+                state.targetTimestamp = getNextNewYearTimestamp(currentNow);
+                state.timerDurationSec = DEFAULTS.timerDurationSec;
+                state.timerRemainingSec = DEFAULTS.timerDurationSec;
+                state.timerRunning = false;
+                state.timerEndTime = null;
+                state.showSeconds = DEFAULTS.showSeconds;
+                state.clockScale = DEFAULTS.clockScale;
+                state.bgColor = DEFAULTS.bgColor;
+                state.fgColor = DEFAULTS.fgColor;
+                state.lastDateText = '';
+
+                targetDateTimeInput.value = toLocalInputValue(new Date(state.targetTimestamp));
+                syncTimerInputsFromState();
+                updateTimerButtonText();
+                applyShowSeconds(state.showSeconds, false);
+                applyScale(state.clockScale, false);
+                applyColors(state.bgColor, state.fgColor, false);
+                setMode(state.mode, false);
+                renderTime();
+            }
+
+            let controlsTimeout;
+            function revealControls(ms = 2500) {
+                document.body.classList.add('show-controls');
+                clearTimeout(controlsTimeout);
+                controlsTimeout = setTimeout(() => {
+                    document.body.classList.remove('show-controls');
+                }, ms);
+            }
+
+            // Event listeners
+            topCloseResetBtn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                handleTopLeftAction();
+            });
+
+            openSettingsBtn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                openSettings();
+            });
+            closeSettingsBtn.addEventListener('click', closeSettings);
+            settingsModal.addEventListener('click', (e) => {
+                if (e.target === settingsModal) closeSettings();
+            });
+
+            fullscreenQuickBtn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                toggleFullscreen();
+            });
+            modalFullscreenBtn.addEventListener('click', toggleFullscreen);
+            resetAllSettingsBtn.addEventListener('click', resetAllSettings);
+
+            document.addEventListener('mousemove', () => revealControls(2500));
+
+            displayStage.addEventListener('click', () => {
+                if (state.mode === 'timer') {
+                    toggleTimer();
+                } else {
+                    revealControls(3000);
+                }
+            });
+
+            modeTargetBtn.addEventListener('click', () => setMode('target'));
+            modeTimerBtn.addEventListener('click', () => setMode('timer'));
+
+            targetDateTimeInput.addEventListener('change', (e) => {
+                if (!e.target.value) return;
+                const t = new Date(e.target.value).getTime();
+                if (Number.isFinite(t)) {
+                    state.targetTimestamp = t;
+                    saveSettings();
+                    renderTime();
+                }
+            });
+
+            presetNewYearBtn.addEventListener('click', () => {
+                const ts = getNextNewYearTimestamp(new Date());
+                state.targetTimestamp = ts;
+                targetDateTimeInput.value = toLocalInputValue(new Date(ts));
+                saveSettings();
+                renderTime();
+            });
+
+            presetPlus1HourBtn.addEventListener('click', () => {
+                const d = new Date(Date.now() + 3600 * 1000);
+                state.targetTimestamp = d.getTime();
+                targetDateTimeInput.value = toLocalInputValue(d);
+                saveSettings();
+                renderTime();
+            });
+
+            timerHoursInput.addEventListener('change', applyTimerInputs);
+            timerMinutesInput.addEventListener('change', applyTimerInputs);
+            timerSecondsInput.addEventListener('change', applyTimerInputs);
+            timerStartPauseBtn.addEventListener('click', toggleTimer);
+            timerResetBtn.addEventListener('click', resetTimer);
+
+            showSecondsToggle.addEventListener('change', (e) => {
+                applyShowSeconds(e.target.checked);
+            });
+
+            scaleSlider.addEventListener('input', (e) => {
+                applyScale(e.target.value);
+            });
+
+            resetScaleBtn.addEventListener('click', () => {
+                applyScale(DEFAULTS.clockScale);
+            });
+
+            bgColorInput.addEventListener('input', (e) => {
+                applyColors(e.target.value, state.fgColor);
+            });
+
+            fgColorInput.addEventListener('input', (e) => {
+                applyColors(state.bgColor, e.target.value);
+            });
+
+            colorPresetBtns.forEach((btn) => {
+                btn.addEventListener('click', () => {
+                    if (btn.dataset.bg && btn.dataset.fg) {
+                        applyColors(btn.dataset.bg, btn.dataset.fg);
+                    }
+                });
+            });
+
+            document.addEventListener('keydown', (e) => {
+                if (e.key === 'Escape') {
+                    closeSettings();
+                    return;
+                }
+                const tag = e.target && e.target.tagName;
+                if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+
+                if (e.code === 'Space') {
+                    e.preventDefault();
+                    if (state.mode === 'timer') toggleTimer();
+                } else if (e.key.toLowerCase() === 'r') {
+                    if (state.mode === 'timer') resetTimer();
+                } else if (e.key.toLowerCase() === 'f') {
+                    toggleFullscreen();
+                }
+            });
+
+            // Initialize state and render loop
+            loadSettings();
+            targetDateTimeInput.value = toLocalInputValue(new Date(state.targetTimestamp));
+            syncTimerInputsFromState();
+            updateTimerButtonText();
+            applyShowSeconds(state.showSeconds, false);
+            applyScale(state.clockScale, false);
+            applyColors(state.bgColor, state.fgColor, false);
+            setMode(state.mode, false);
+            renderTime();
+
+            setInterval(renderTime, 200);
+        });
+    </script>
+</body>
+</html>
